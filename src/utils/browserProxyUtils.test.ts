@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeBrowserInput,
+  isSafeHttpUrl,
+  buildPrimaryBridgeUrl,
+  buildBackupBridgeUrl,
+  buildViewerFrameSrc,
+  extractDomainLabel,
+  FRAME_NODES,
+} from './browserProxyUtils.ts';
+
+test('isSafeHttpUrl allows only http and https URLs', () => {
+  assert.equal(isSafeHttpUrl('https://example.com'), true);
+  assert.equal(isSafeHttpUrl('http://example.com/a'), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpUrl('data:text/html,<script>alert(1)</script>'), false);
+  assert.equal(isSafeHttpUrl('vbscript:msgbox(1)'), false);
+});
+
+test('normalizeBrowserInput converts search queries and bare domains cleanly', () => {
+  assert.equal(
+    normalizeBrowserInput('arch linux'),
+    'https://www.google.com/search?q=arch%20linux'
+  );
+  assert.equal(
+    normalizeBrowserInput('arch linux', 'duckduckgo'),
+    'https://duckduckgo.com/?q=arch%20linux'
+  );
+  assert.equal(normalizeBrowserInput('wikipedia.org'), 'https://wikipedia.org');
+  assert.equal(
+    normalizeBrowserInput('https://example.com/test?a=1', 'bing'),
+    'https://example.com/test?a=1'
+  );
+  assert.equal(normalizeBrowserInput('javascript:alert(1)'), '');
+  assert.equal(normalizeBrowserInput('data:text/html,hi'), '');
+  assert.equal(normalizeBrowserInput('   '), '');
+});
+
+test('buildViewerFrameSrc builds Axiom primary and backup bridge URLs cleanly', () => {
+  const primary = buildPrimaryBridgeUrl('https://www.google.com/');
+  assert.match(
+    primary,
+    /^https:\/\/cdn\.jsdelivr\.net\/gh\/Onex558\/Sx-entertainment-proxy-@main\/classGoogle\.svg\?goto=https%3A%2F%2Fwww\.google\.com%2F$/
+  );
+
+  const backup = buildBackupBridgeUrl('https://www.google.com/', FRAME_NODES[0].url);
+  assert.match(
+    backup,
+    /^https:\/\/cdn\.jsdelivr\.net\/gh\/lightspedfr\/zakastatic@main\/logo-b2b3e4d75f89f6104a35c1c7a5972ddd1be2cf72\.svg\?w1=.*&go=/
+  );
+
+  assert.equal(buildViewerFrameSrc('https://example.com', 'primary'), buildPrimaryBridgeUrl('https://example.com'));
+  assert.equal(
+    buildViewerFrameSrc('https://example.com', 'backup', FRAME_NODES[0].url),
+    buildBackupBridgeUrl('https://example.com', FRAME_NODES[0].url)
+  );
+});
+
+test('extractDomainLabel returns host or New Tab cleanly', () => {
+  assert.equal(extractDomainLabel('https://www.archlinux.org/packages/'), 'archlinux.org');
+  assert.equal(extractDomainLabel(null), 'New Tab');
+});
