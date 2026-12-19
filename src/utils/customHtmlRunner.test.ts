@@ -33,8 +33,9 @@ test('prepareEmbeddedHtml unwraps Module/CDATA, fixes // URLs, strips frame bloc
   ]]></Content></Module>`;
 
   const prepared = prepareEmbeddedHtml(xmlWrapped, { baseUrl: 'https://assets.example.com/v1/' });
+  const preparedWithoutShim = prepared.replace(/<script\b[^>]*data-studymath-html-runner="1"[^>]*>[\s\S]*?<\/script>/gi, '');
   assert.ok(!prepared.includes('<Module>'));
-  assert.ok(!prepared.includes('X-Frame-Options'));
+  assert.ok(!preparedWithoutShim.includes('X-Frame-Options'));
   assert.ok(prepared.includes('https://cdn.example.com/phaser.min.js'));
   assert.ok(prepared.includes('<base href="https://assets.example.com/v1/">'));
   assert.ok(prepared.includes('data-studymath-html-runner="1"'));

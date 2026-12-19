@@ -10,7 +10,12 @@ import {
   patchPlayTabPs2Js,
   rewriteGameHtml,
 } from './htmlRewriter.ts';
-import { isBlockedAdUrl, isBlockedUpstreamAsset, AD_HIDING_CSS } from './adBlocker.ts';
+import {
+  isBlockedAdUrl,
+  isBlockedUpstreamAsset,
+  AD_HIDING_CSS,
+  buildPopupAndScarewareGuardJs,
+} from './adBlocker.ts';
 
 describe('resolveSafeUpstreamUrl', () => {
   it('resolves valid paths for allowlisted sources', () => {
@@ -79,7 +84,8 @@ describe('rewriteGameHtml', () => {
   it('strips X-Frame-Options meta tags, rewrites root-relative assets, and injects runtime shim', () => {
     const input = `<!doctype html><html><head><meta http-equiv="X-Frame-Options" content="deny"><script src="/js/main.js"></script><link rel="stylesheet" href="/css/game.css"><script src="https://cdn.jsdelivr.net/gh/test/game.js"></script></head><body><img src="/img/a.png"></body></html>`;
     const out = rewriteGameHtml(input, 'truffled');
-    assert.ok(!out.includes('X-Frame-Options'));
+    const withoutShim = out.replace(/<script\b[^>]*data-studymath-shim="1"[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert.ok(!withoutShim.includes('X-Frame-Options'));
     assert.ok(out.includes('src="/host/truffled/js/main.js"'));
     assert.ok(out.includes('href="/host/truffled/css/game.css"'));
     assert.ok(out.includes('src="/host/truffled/img/a.png"'));
@@ -188,24 +194,25 @@ describe('rewriteGameHtml', () => {
     </body></html>`;
 
     const out = rewriteGameHtml(dirty, 'basket');
-    assert.ok(!out.includes('http-equiv="refresh"'));
-    assert.ok(!out.includes('ad-toggle.js'));
-    assert.ok(!out.includes('ad-visibility.js'));
-    assert.ok(!out.includes('sellauth-checkout.js'));
-    assert.ok(!out.includes('static.sellauth.com'));
-    assert.ok(!out.includes('keyword-homoglyphs.js'));
-    assert.ok(!out.includes('googletagmanager.com'));
-    assert.ok(!out.includes('gamemonetize.com'));
-    assert.ok(!out.includes('window.SDK_OPTIONS'));
-    assert.ok(!out.includes('Your photos will be deleted immediately!'));
-    assert.ok(!out.includes('doubleclick.net'));
-    assert.ok(!out.includes('bmwguide.org'));
-    assert.ok(!out.includes('data-ad-slot="12345"'));
+    const withoutShim = out.replace(/<script\b[^>]*data-studymath-shim="1"[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert.ok(!withoutShim.includes('http-equiv="refresh"'));
+    assert.ok(!withoutShim.includes('ad-toggle.js'));
+    assert.ok(!withoutShim.includes('ad-visibility.js'));
+    assert.ok(!withoutShim.includes('sellauth-checkout.js'));
+    assert.ok(!withoutShim.includes('static.sellauth.com'));
+    assert.ok(!withoutShim.includes('keyword-homoglyphs.js'));
+    assert.ok(!withoutShim.includes('googletagmanager.com'));
+    assert.ok(!withoutShim.includes('gamemonetize.com'));
+    assert.ok(!withoutShim.includes('window.SDK_OPTIONS'));
+    assert.ok(!withoutShim.includes('Your photos will be deleted immediately!'));
+    assert.ok(!withoutShim.includes('doubleclick.net'));
+    assert.ok(!withoutShim.includes('bmwguide.org'));
+    assert.ok(!withoutShim.includes('data-ad-slot="12345"'));
     assert.ok(!out.slice(out.indexOf('<body')).includes('adsbygoogle'));
-    assert.ok(!out.includes('allow-popups'));
-    assert.ok(!out.includes('allow-top-navigation'));
-    assert.ok(!out.includes('allow-modals'));
-    assert.ok(!out.includes('href="javascript:'));
+    assert.ok(!withoutShim.includes('allow-popups'));
+    assert.ok(!withoutShim.includes('allow-top-navigation'));
+    assert.ok(!withoutShim.includes('allow-modals'));
+    assert.ok(!withoutShim.includes('href="javascript:'));
     // Legitimate game state and UI classes are preserved
     assert.ok(out.includes('var gameState = { score: 0, loadBar: true, padTouch: true };'));
     assert.ok(out.includes('class="pad-touch"'));
@@ -230,5 +237,151 @@ describe('rewriteGameHtml', () => {
     const out = rewriteGameHtml(html, 'playtab');
     assert.ok(!out.includes('ads.playtab.fun'));
     assert.ok(out.includes('"popFrame":""'));
+  });
+
+  it('strips obfuscated data-r offerwall scareware scripts and blocks rev.iq/atpnd/serviceclic/quizvana/pushalert hosts', () => {
+    const freebuisnessHtml = `<!doctype html><html><head>
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-L7856P3VNT"></script>
+      <script data-r="c7a94e">function _0x2775(){return [];}document.write('x');</script>
+      <script data-r="19cc42">window["xa0f20fba9693cbb2c66516f1"]("payload");</script>
+      <script src="https://r2.rev.iq/r9x/ailogic_gn-math.dev_obf.js"></script>
+      <script src="https://cdn.jsdelivr.net/gh/gn-math/assets@main/yandex-sdk.js?lol"></script>
+      <script src="sm64.us.f3dex2e.js"></script>
+    </head><body><canvas id="canvas"></canvas></body></html>`;
+
+    const out = rewriteGameHtml(freebuisnessHtml, 'playtab-play');
+    const withoutShim = out.replace(/<script\b[^>]*data-studymath-shim="1"[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert.ok(!withoutShim.includes('data-r="c7a94e"'));
+    assert.ok(!withoutShim.includes('xa0f20fba9693cbb2c66516f1'));
+    assert.ok(!withoutShim.includes('ailogic_gn-math.dev_obf.js'));
+    assert.ok(!withoutShim.includes('yandex-sdk.js'));
+    assert.ok(!withoutShim.includes('G-L7856P3VNT'));
+    assert.ok(out.includes('sm64.us.f3dex2e.js'));
+
+    // Host checks for offerwall scareware stack
+    assert.equal(isBlockedAdUrl('https://r2.rev.iq/r9x/ailogic_gn-math.dev_obf.js'), true);
+    assert.equal(isBlockedAdUrl('https://mab.atpnd.com/?a=1'), true);
+    assert.equal(isBlockedAdUrl('https://reports.serviceclic.com/price.js'), true);
+    assert.equal(isBlockedAdUrl('https://app.quizvana.com/api/api/custom.php'), true);
+    assert.equal(isBlockedAdUrl('https://cdn.pushalert.co/unified_123.js'), true);
+    assert.equal(isBlockedAdUrl('https://tag.escalated.io/tag.js'), true);
+    assert.equal(isBlockedAdUrl('https://cdn1.rudderlabs.com/v2/rudder-analytics.min.js'), true);
+
+    // Guard JS compiles cleanly and contains no premature </script> termination
+    const guardJs = buildPopupAndScarewareGuardJs();
+    assert.equal(guardJs.includes('</script>'), false);
+    assert.doesNotThrow(() => new Function(guardJs));
+  });
+
+  it('runtime guard sanitizes freebuisness fetch().text() payloads and doc.write() HTML for child iframes', async () => {
+    const writtenChunks: string[] = [];
+    const childWrittenChunks: string[] = [];
+    const fakeResponseProto = {
+      async text() {
+        return `<!doctype html><html><head>
+          <script data-r="c7a94e">function _0x2775(){}</script>
+          <script data-r="19cc42">window["xa0f20fba9693cbb2c66516f1"]("secret");</script>
+          <script src="https://r2.rev.iq/r9x/ailogic_gn-math.dev_obf.js"></script>
+          <script src="sm64.us.f3dex2e.js"></script>
+        </head><body><canvas id="canvas"></canvas></body></html>`;
+      },
+    };
+    const fakeResponse = Object.create(fakeResponseProto);
+    fakeResponse.url = 'https://cdn.jsdelivr.net/gh/freebuisness/html@main/588-fix.html?t=1';
+
+    const fakeChildDoc = {
+      open() {},
+      write(chunk: string) {
+        childWrittenChunks.push(chunk);
+      },
+      writeln(chunk: string) {
+        childWrittenChunks.push(chunk);
+      },
+    };
+    function FakeIframe() {}
+    Object.defineProperty(FakeIframe.prototype, 'contentDocument', {
+      configurable: true,
+      get() {
+        return fakeChildDoc;
+      },
+    });
+    const fakeIframe = new (FakeIframe as unknown as new () => { contentDocument: typeof fakeChildDoc })();
+
+    const fakeDoc = {
+      head: null,
+      documentElement: null,
+      open() {},
+      write(chunk: string) {
+        writtenChunks.push(chunk);
+      },
+      writeln(chunk: string) {
+        writtenChunks.push(chunk);
+      },
+      createElement() {
+        return {};
+      },
+      addEventListener() {},
+      querySelectorAll() {
+        return [];
+      },
+    };
+
+    const fakeWindow: Record<string, unknown> = {
+      open: () => null,
+      alert: () => {},
+      confirm: () => false,
+      prompt: () => null,
+      Response: function Response() {} as unknown as { prototype: typeof fakeResponseProto },
+      HTMLIFrameElement: FakeIframe,
+      MutationObserver: class {
+        observe() {}
+      },
+      addEventListener() {},
+      setInterval() {
+        return 1;
+      },
+      document: fakeDoc,
+      location: { href: 'http://localhost:3000/host/playtab-play/bigpicture.html?id=588' },
+    };
+    (fakeWindow.Response as { prototype: typeof fakeResponseProto }).prototype = fakeResponseProto;
+    fakeWindow.self = fakeWindow;
+    fakeWindow.window = fakeWindow;
+
+    const runGuard = new Function(
+      'window',
+      'document',
+      'Response',
+      'HTMLIFrameElement',
+      'MutationObserver',
+      'location',
+      buildPopupAndScarewareGuardJs()
+    );
+    runGuard(
+      fakeWindow,
+      fakeDoc,
+      fakeWindow.Response,
+      FakeIframe,
+      fakeWindow.MutationObserver,
+      fakeWindow.location
+    );
+
+    const sanitizedText = await fakeResponse.text();
+    const sanitizedWithoutShim = sanitizedText.replace(/<script\b[^>]*data-studymath-shim="1"[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert.ok(!sanitizedWithoutShim.includes('data-r="c7a94e"'));
+    assert.ok(!sanitizedWithoutShim.includes('xa0f20fba9693cbb2c66516f1'));
+    assert.ok(!sanitizedWithoutShim.includes('ailogic_gn-math.dev_obf.js'));
+    assert.ok(sanitizedText.includes('sm64.us.f3dex2e.js'));
+    assert.ok(sanitizedText.includes('data-studymath-shim="1"'));
+
+    // Also test child iframe document.write directly when raw malicious HTML is passed
+    fakeIframe.contentDocument.write(
+      '<html><head><script data-r="abc">bad()</script></head><body><div id="av-offerwall__modal"></div><canvas id="c"></canvas></body></html>'
+    );
+    const childHtml = childWrittenChunks.join('');
+    const childWithoutShim = childHtml.replace(/<script\b[^>]*data-studymath-shim="1"[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert.ok(!childWithoutShim.includes('data-r="abc"'));
+    assert.ok(childHtml.includes('data-studymath-shim="1"'));
+    assert.ok(childHtml.includes('<canvas id="c"></canvas>'));
+    assert.equal(writtenChunks.length, 0);
   });
 });
